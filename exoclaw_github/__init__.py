@@ -1,6 +1,6 @@
 """GitHub Actions channel for exoclaw."""
 
-from exoclaw_github.channel import GitHubChannel
+from exoclaw_github.channel import GitHubChannel, GitHubEvent
 from exoclaw_github.tools import (
     GitHubChecksTool,
     GitHubFileTool,
@@ -14,6 +14,7 @@ from exoclaw_github.tools import (
 
 __all__ = [
     "GitHubChannel",
+    "GitHubEvent",
     "GitHubChecksTool",
     "GitHubFileTool",
     "GitHubIssueTool",

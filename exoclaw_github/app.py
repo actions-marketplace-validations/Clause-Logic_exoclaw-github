@@ -1,8 +1,7 @@
-"""Wires the exoclaw stack with GitHubChannel for GitHub Actions."""
+"""Wires the exoclaw stack and runs one GitHub Actions turn."""
 
 from __future__ import annotations
 
-import asyncio
 import os
 from pathlib import Path
 from typing import Any
@@ -60,12 +59,12 @@ async def create(
     max_tokens: int = 8192,
     max_iterations: int = 40,
     tools: list[str] | None = None,
-) -> tuple[AgentLoop, GitHubChannel, MessageBus]:
+) -> tuple[AgentLoop, GitHubChannel, list[Any]]:
     """
     Create a fully wired exoclaw stack for GitHub Actions.
 
     Args:
-        model: LLM model string (default: EXOCLAW_MODEL env var or claude-sonnet-4-5).
+        model: LLM model string (default: EXOCLAW_MODEL env var or claude-sonnet-4-6).
         state_dir: Where sessions and memory are persisted (default: ~/.nanobot/workspace).
             In a GitHub Actions workflow, check out the bot-state branch here before
             running and commit it back afterwards.
@@ -81,8 +80,12 @@ async def create(
         tools: GitHub tool names to enable (e.g. ["github_pr_diff", "github_review"]).
             Defaults to EXOCLAW_TOOLS env var (comma-separated). Empty = no GitHub tools.
             Workspace tools (read/write/exec) are always enabled.
+
+    Returns:
+        ``(agent_loop, channel, tools)`` — the wired agent loop, the GitHub event
+        adapter, and the list of enabled tool instances.
     """
-    model = model or _env("EXOCLAW_MODEL", "claude-sonnet-4-5")
+    model = model or _env("EXOCLAW_MODEL", "claude-sonnet-4-6")
 
     state_dir = state_dir or Path(_env("EXOCLAW_STATE_DIR", "~/.nanobot/workspace")).expanduser()
     state_dir.mkdir(parents=True, exist_ok=True)
@@ -95,8 +98,6 @@ async def create(
         trigger = env_val if env_val else None
 
     provider = LiteLLMProvider(default_model=model)
-
-    bus = MessageBus()
 
     conversation = DefaultConversation.create(
         workspace=state_dir,
@@ -125,7 +126,7 @@ async def create(
             warnings.warn(f"Unknown tool: {tool_name!r}. Available: {list(_GITHUB_TOOLS)}")
 
     agent_loop = AgentLoop(
-        bus=bus,
+        bus=MessageBus(),
         provider=provider,
         conversation=conversation,
         model=model,
@@ -140,30 +141,38 @@ async def create(
         respond_to_prs_opened=respond_to_prs_opened,
     )
 
-    return agent_loop, channel, bus
-
-
-async def _dispatch_outbound(bus: MessageBus, channel: GitHubChannel) -> None:
-    """Consume outbound messages from the bus and deliver them to the channel."""
-    while True:
-        try:
-            msg = await asyncio.wait_for(bus.consume_outbound(), timeout=1.0)
-        except asyncio.TimeoutError:
-            continue
-        try:
-            await channel.send(msg)
-        except Exception:
-            logger.exception("Failed to deliver outbound message to channel")
+    return agent_loop, channel, enabled_tools
 
 
 async def run() -> None:
-    """Create the stack and run one GitHub Actions turn."""
-    agent_loop, channel, bus = await create()
-    loop_task = asyncio.create_task(agent_loop.run())
-    dispatch_task = asyncio.create_task(_dispatch_outbound(bus, channel))
-    try:
-        await channel.start(bus)
-    finally:
-        loop_task.cancel()
-        dispatch_task.cancel()
-        await asyncio.gather(loop_task, dispatch_task, return_exceptions=True)
+    """Parse the GitHub event, run one agent turn, and post the reply."""
+    agent_loop, channel, tools = await create()
+
+    event = channel.parse_event()
+    if event is None:
+        logger.info("No actionable GitHub event — exiting")
+        return
+
+    # Let tools capture context from the triggering event (PR number, comment id,
+    # head SHA) so the LLM doesn't have to restate it, and surface any
+    # system_context() hints as plugin context for this turn.
+    inbound = event.to_inbound()
+    for tool in tools:
+        if hasattr(tool, "on_inbound"):
+            tool.on_inbound(inbound)
+    plugin_context = [
+        ctx
+        for tool in tools
+        if hasattr(tool, "system_context") and (ctx := tool.system_context())
+    ]
+
+    logger.info("Processing {} #{}", event.kind, event.number)
+    reply, _ = await agent_loop.process_turn(
+        session_id=event.session_key,
+        message=event.body,
+        channel=channel.name,
+        chat_id=str(event.number),
+        plugin_context=plugin_context or None,
+    )
+
+    await channel.post_comment(event, reply or "")

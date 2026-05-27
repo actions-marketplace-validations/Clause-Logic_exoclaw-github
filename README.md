@@ -65,7 +65,7 @@ To use Anthropic or OpenAI instead, uncomment `model:` and add the key as a repo
 
 ```yaml
         with:
-          model: claude-sonnet-4-5
+          model: claude-sonnet-4-6
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
@@ -74,7 +74,7 @@ To use Anthropic or OpenAI instead, uncomment `model:` and add the key as a repo
 
 | Input | Default | Description |
 |---|---|---|
-| `model` | `github/gpt-4.1-mini` | LLM model. Use `claude-sonnet-4-5` or `gpt-4o` with the relevant API key secret. |
+| `model` | `github/gpt-4.1-mini` | LLM model. Use `claude-sonnet-4-6` or `gpt-4o` with the relevant API key secret. |
 | `trigger` | `@exoclawbot` | Word that must appear in a comment to trigger the bot. Empty = respond to all. |
 | `tools` | _(none)_ | Comma-separated list of GitHub tools to enable (see below). |
 | `respond_to_issues_opened` | `true` | Respond when an issue is opened. |

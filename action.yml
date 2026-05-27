@@ -7,7 +7,7 @@ inputs:
     description: >
       LLM model to use. Defaults to github/gpt-4.1-mini which uses your
       GITHUB_TOKEN — no extra secrets needed. To use Anthropic or OpenAI,
-      set e.g. claude-sonnet-4-5 or gpt-4o and provide the relevant API key secret.
+      set e.g. claude-sonnet-4-6 or gpt-4o and provide the relevant API key secret.
     required: false
     default: github/gpt-4.1-mini
   trigger:

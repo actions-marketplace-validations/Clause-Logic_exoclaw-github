@@ -1,21 +1,23 @@
-"""GitHub Actions channel for exoclaw."""
+"""GitHub Actions event adapter for exoclaw.
+
+Parses the current GitHub Actions event into a single agent turn and posts the
+agent's reply back as a GitHub comment. The agent turn itself is driven by
+``AgentLoop.process_turn`` in ``app.py`` — this module owns only the GitHub
+I/O surface (reading the event payload and writing comments).
+"""
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import httpx
 from loguru import logger
 
-from exoclaw.bus.events import InboundMessage, OutboundMessage
-
-if TYPE_CHECKING:
-    from exoclaw.bus.protocol import Bus
+from exoclaw.bus.events import InboundMessage
 
 
 @dataclass
@@ -31,16 +33,37 @@ class GitHubEvent:
     comment_kind: str = "issue"             # "issue" or "pr_review"
     head_sha: str | None = None             # PR head commit SHA (for checks)
 
+    @property
+    def session_key(self) -> str:
+        """Stable session key so the bot remembers prior turns in this thread."""
+        return f"github:{self.kind}:{self.number}"
+
+    def to_inbound(self) -> InboundMessage:
+        """Build the InboundMessage the agent turn (and tools) see for this event."""
+        return InboundMessage(
+            channel="github",
+            sender_id=self.sender,
+            chat_id=str(self.number),
+            content=self.body,
+            session_key_override=self.session_key,
+            metadata={
+                "repo": self.repo,
+                "title": self.title,
+                "kind": self.kind,
+                "number": self.number,
+                "comment_id": self.comment_id,
+                "comment_kind": self.comment_kind,
+                "head_sha": self.head_sha,
+            },
+        )
+
 
 class GitHubChannel:
     """
-    GitHub Actions channel for exoclaw.
+    GitHub Actions event adapter for exoclaw.
 
-    Reads the current GitHub Actions event from the environment, publishes it
-    as an InboundMessage, then posts the agent's response as a GitHub comment.
-
-    Implements the exoclaw Channel protocol without inheriting from any
-    exoclaw class.
+    Reads the current GitHub Actions event from the environment via
+    ``parse_event()`` and posts the agent's reply via ``post_comment()``.
 
     Configuration via constructor args or environment variables:
       GITHUB_TOKEN       — required for posting comments
@@ -62,14 +85,12 @@ class GitHubChannel:
         self._trigger = trigger
         self._respond_to_issues_opened = respond_to_issues_opened
         self._respond_to_prs_opened = respond_to_prs_opened
-        self._pending_event: GitHubEvent | None = None
-        self._response_event: asyncio.Event | None = None
 
     # ------------------------------------------------------------------
     # Event parsing
     # ------------------------------------------------------------------
 
-    def _parse_event(self) -> GitHubEvent | None:
+    def parse_event(self) -> GitHubEvent | None:
         event_name = os.environ.get("GITHUB_EVENT_NAME", "")
         event_path = os.environ.get("GITHUB_EVENT_PATH", "")
         repo = os.environ.get("GITHUB_REPOSITORY", "")
@@ -188,7 +209,11 @@ class GitHubChannel:
     # GitHub API
     # ------------------------------------------------------------------
 
-    async def _post_comment(self, event: GitHubEvent, content: str) -> None:
+    async def post_comment(self, event: GitHubEvent, content: str) -> None:
+        if not content:
+            logger.info("Empty agent reply — nothing to post")
+            return
+
         if event.kind == "dispatch":
             logger.info("Response (dispatch): {}", content)
             return
@@ -210,50 +235,3 @@ class GitHubChannel:
             resp = await client.post(url, json={"body": content}, headers=headers)
             resp.raise_for_status()
         logger.info("Posted comment to {}/{}", event.repo, event.number)
-
-    # ------------------------------------------------------------------
-    # Channel protocol
-    # ------------------------------------------------------------------
-
-    async def start(self, bus: Bus) -> None:
-        event = self._parse_event()
-        if event is None:
-            logger.info("No actionable GitHub event — exiting")
-            return
-
-        self._pending_event = event
-        self._response_event = asyncio.Event()
-
-        await bus.publish_inbound(InboundMessage(
-            channel=self.name,
-            sender_id=event.sender,
-            chat_id=str(event.number),
-            content=event.body,
-            session_key_override=f"github:{event.kind}:{event.number}",
-            metadata={
-                "repo": event.repo,
-                "title": event.title,
-                "kind": event.kind,
-                "number": event.number,
-                "comment_id": event.comment_id,
-                "comment_kind": event.comment_kind,
-                "head_sha": event.head_sha,
-            },
-        ))
-
-        logger.info("Waiting for response to {} #{}", event.kind, event.number)
-        await self._response_event.wait()
-
-    async def stop(self) -> None:
-        if self._response_event:
-            self._response_event.set()
-
-    async def send(self, msg: OutboundMessage) -> None:
-        if msg.metadata.get("_progress"):
-            return
-        if not msg.content:
-            return
-        if self._pending_event:
-            await self._post_comment(self._pending_event, msg.content)
-        if self._response_event:
-            self._response_event.set()

@@ -50,7 +50,7 @@ jobs:
         uses: Clause-Logic/exoclaw-github@main
         with:
           # Default: github/gpt-4.1-mini via GITHUB_TOKEN — no secrets needed.
-          # model: claude-sonnet-4-5   # uncomment + add ANTHROPIC_API_KEY secret to use Anthropic
+          # model: claude-sonnet-4-6   # uncomment + add ANTHROPIC_API_KEY secret to use Anthropic
           # model: gpt-4o              # uncomment + add OPENAI_API_KEY secret to use OpenAI
           trigger: "@exoclawbot"
           # respond_to_prs_opened: "true"

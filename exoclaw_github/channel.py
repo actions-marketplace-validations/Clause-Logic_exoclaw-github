@@ -35,7 +35,17 @@ class GitHubEvent:
 
     @property
     def session_key(self) -> str:
-        """Stable session key so the bot remembers prior turns in this thread."""
+        """Stable per-thread session key so the bot remembers prior turns.
+
+        Issues and PRs key on their number. workflow_dispatch has no thread
+        (its number is always 0), so it keys on the unique GITHUB_RUN_ID
+        instead — otherwise every dispatch run would share one session and
+        leak context across unrelated invocations.
+        """
+        if self.kind == "dispatch":
+            run_id = os.environ.get("GITHUB_RUN_ID")
+            if run_id:
+                return f"github:dispatch:{run_id}"
         return f"github:{self.kind}:{self.number}"
 
     def to_inbound(self) -> InboundMessage:
@@ -216,6 +226,13 @@ class GitHubChannel:
 
         if event.kind == "dispatch":
             logger.info("Response (dispatch): {}", content)
+            return
+
+        if not self._token:
+            logger.error("GITHUB_TOKEN is required to post comments — skipping")
+            return
+        if not event.repo:
+            logger.error("GITHUB_REPOSITORY is not set — cannot post comment")
             return
 
         if event.reply_to_comment_id is not None:

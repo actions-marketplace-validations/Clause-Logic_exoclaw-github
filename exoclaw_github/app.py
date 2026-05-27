@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -108,7 +109,15 @@ async def create(
     # and a graceful cutoff instead of a bare iteration limit. The tracker is
     # shared between the provider wrapper (counts tokens from each response)
     # and the iteration policy (counts loop iterations, resets each turn).
-    token_budget = int(_env("EXOCLAW_TOKEN_BUDGET") or _DEFAULT_TOKEN_BUDGET)
+    raw_budget = _env("EXOCLAW_TOKEN_BUDGET")
+    try:
+        token_budget = int(raw_budget) if raw_budget else _DEFAULT_TOKEN_BUDGET
+    except ValueError:
+        warnings.warn(
+            f"Invalid EXOCLAW_TOKEN_BUDGET {raw_budget!r} — "
+            f"using default {_DEFAULT_TOKEN_BUDGET}"
+        )
+        token_budget = _DEFAULT_TOKEN_BUDGET
     budget_tracker = TurnBudgetTracker(
         TurnBudgetConfig(
             iteration_budget=max_iterations,
@@ -154,7 +163,6 @@ async def create(
         if factory:
             enabled_tools.append(factory())
         else:
-            import warnings
             warnings.warn(f"Unknown tool: {tool_name!r}. Available: {list(tool_factories)}")
 
     agent_loop = AgentLoop(

@@ -280,6 +280,18 @@ def test_event_session_key() -> None:
     assert GitHubEvent(kind="issue", number=3, sender="u", body="b", repo="r").session_key == "github:issue:3"
 
 
+def test_dispatch_session_key_uses_run_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GITHUB_RUN_ID", "987654")
+    ev = GitHubEvent(kind="dispatch", number=0, sender="wf", body="b", repo="r")
+    assert ev.session_key == "github:dispatch:987654"
+
+
+def test_dispatch_session_key_without_run_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GITHUB_RUN_ID", raising=False)
+    ev = GitHubEvent(kind="dispatch", number=0, sender="wf", body="b", repo="r")
+    assert ev.session_key == "github:dispatch:0"
+
+
 def test_event_to_inbound_carries_metadata() -> None:
     event = GitHubEvent(
         kind="pr", number=12, sender="reviewer", body="please review", repo="owner/repo",
@@ -367,6 +379,17 @@ async def test_post_comment_empty_does_not_call_api() -> None:
 
     with patch("httpx.AsyncClient") as mock_client:
         await ch.post_comment(event, "")
+        mock_client.assert_not_called()
+
+
+async def test_post_comment_missing_token_skips(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_API_KEY", raising=False)
+    ch = GitHubChannel(token="", trigger=None)
+    event = GitHubEvent(kind="issue", number=7, sender="u", body="b", repo="owner/repo")
+
+    with patch("httpx.AsyncClient") as mock_client:
+        await ch.post_comment(event, "hello")
         mock_client.assert_not_called()
 
 
@@ -467,6 +490,22 @@ async def test_create_unknown_tool_warns(tmp_path: Path) -> None:
             repo_dir=tmp_path,
             tools=["not_a_real_tool"],
         )
+
+
+async def test_create_invalid_token_budget_warns_and_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("EXOCLAW_TOKEN_BUDGET", "1.5M")
+    from exoclaw_github.app import create
+
+    # Should not raise — falls back to the default budget with a warning.
+    with pytest.warns(UserWarning, match="Invalid EXOCLAW_TOKEN_BUDGET"):
+        agent, _channel, _tools = await create(
+            model="fake/model",
+            state_dir=tmp_path / "state",
+            repo_dir=tmp_path,
+        )
+    assert agent is not None
 
 
 async def test_run_no_event_posts_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

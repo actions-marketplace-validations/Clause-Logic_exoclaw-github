@@ -61,8 +61,11 @@ jobs:
             github_search,
             github_review,
             github_label,
-            github_reaction
+            github_reaction,
+            web_fetch
           # github_issue — uncomment to allow the bot to create/close issues
+          # web_search — add for web search (needs a web-search capable model)
+          # token_budget: "1500000"   # per-turn token ceiling (cost safety)
           # To use Anthropic: uncomment model above + add ANTHROPIC_API_KEY secret, then add:
           #   env:
           #     ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

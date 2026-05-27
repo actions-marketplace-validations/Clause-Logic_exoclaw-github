@@ -19,6 +19,13 @@ from exoclaw_tools_workspace.filesystem import (
     WriteFileTool,
 )
 from exoclaw_tools_workspace.shell import ExecTool
+from exoclaw_tools_web import WebFetchTool, WebSearchTool
+from exoclaw_turn_budget import (
+    BudgetWrapper,
+    TurnBudgetConfig,
+    TurnBudgetPolicy,
+    TurnBudgetTracker,
+)
 
 from exoclaw_github.channel import GitHubChannel
 from exoclaw_github.tools import (
@@ -37,16 +44,8 @@ def _env(key: str, default: str = "") -> str:
     return os.environ.get(key, default)
 
 
-_GITHUB_TOOLS: dict[str, Any] = {
-    "github_review": GitHubReviewTool,
-    "github_label": GitHubLabelTool,
-    "github_pr_diff": GitHubPRDiffTool,
-    "github_issue": GitHubIssueTool,
-    "github_reaction": GitHubReactionTool,
-    "github_file": GitHubFileTool,
-    "github_checks": GitHubChecksTool,
-    "github_search": GitHubSearchTool,
-}
+# Default per-turn token ceiling (matches exoclaw-turn-budget's own default).
+_DEFAULT_TOKEN_BUDGET = 1_500_000
 
 
 async def create(
@@ -76,10 +75,16 @@ async def create(
         respond_to_issues_opened: Whether to respond when an issue is opened.
         respond_to_prs_opened: Whether to respond when a PR is opened.
         max_tokens: Maximum tokens per LLM response.
-        max_iterations: Maximum tool-call iterations per turn.
-        tools: GitHub tool names to enable (e.g. ["github_pr_diff", "github_review"]).
-            Defaults to EXOCLAW_TOOLS env var (comma-separated). Empty = no GitHub tools.
-            Workspace tools (read/write/exec) are always enabled.
+        max_iterations: Maximum tool-call iterations per turn (per-turn iteration budget).
+        tools: Optional tool names to enable, e.g. ["github_pr_diff", "web_fetch"].
+            Defaults to EXOCLAW_TOOLS env var (comma-separated). Empty = none.
+            GitHub tools: github_review, github_label, github_pr_diff, github_issue,
+            github_reaction, github_file, github_checks, github_search.
+            Web tools: web_fetch (URL -> Markdown), web_search (needs a web-search
+            capable model/provider). Workspace tools (read/write/exec) are always on.
+
+    A per-turn token budget (EXOCLAW_TOKEN_BUDGET, default 1,500,000) and the
+    iteration budget are enforced via exoclaw-turn-budget with a graceful cutoff.
 
     Returns:
         ``(agent_loop, channel, tools)`` — the wired agent loop, the GitHub event
@@ -99,13 +104,28 @@ async def create(
 
     provider = LiteLLMProvider(default_model=model)
 
+    # Per-turn cost safety: cap iterations + tokens with progressive warnings
+    # and a graceful cutoff instead of a bare iteration limit. The tracker is
+    # shared between the provider wrapper (counts tokens from each response)
+    # and the iteration policy (counts loop iterations, resets each turn).
+    token_budget = int(_env("EXOCLAW_TOKEN_BUDGET") or _DEFAULT_TOKEN_BUDGET)
+    budget_tracker = TurnBudgetTracker(
+        TurnBudgetConfig(
+            iteration_budget=max_iterations,
+            token_budget=token_budget,
+            enforcement="cutoff",
+        )
+    )
+    iteration_policy = TurnBudgetPolicy(budget_tracker)
+    provider = BudgetWrapper(inner=provider, tracker=budget_tracker)
+
     conversation = DefaultConversation.create(
         workspace=state_dir,
         provider=provider,
         model=model,
     )
 
-    # Resolve which GitHub tools to enable
+    # Resolve which optional tools to enable
     if tools is None:
         env_tools = _env("EXOCLAW_TOOLS")
         tools = [t.strip() for t in env_tools.split(",") if t.strip()] if env_tools else []
@@ -117,13 +137,25 @@ async def create(
         ListDirTool(workspace=repo_dir),
         ExecTool(working_dir=str(repo_dir)),
     ]
+    tool_factories: dict[str, Any] = {
+        "github_review": GitHubReviewTool,
+        "github_label": GitHubLabelTool,
+        "github_pr_diff": GitHubPRDiffTool,
+        "github_issue": GitHubIssueTool,
+        "github_reaction": GitHubReactionTool,
+        "github_file": GitHubFileTool,
+        "github_checks": GitHubChecksTool,
+        "github_search": GitHubSearchTool,
+        "web_fetch": lambda: WebFetchTool(workspace=repo_dir),
+        "web_search": lambda: WebSearchTool(provider=provider, model=model),
+    }
     for tool_name in tools:
-        cls = _GITHUB_TOOLS.get(tool_name)
-        if cls:
-            enabled_tools.append(cls())
+        factory = tool_factories.get(tool_name)
+        if factory:
+            enabled_tools.append(factory())
         else:
             import warnings
-            warnings.warn(f"Unknown tool: {tool_name!r}. Available: {list(_GITHUB_TOOLS)}")
+            warnings.warn(f"Unknown tool: {tool_name!r}. Available: {list(tool_factories)}")
 
     agent_loop = AgentLoop(
         bus=MessageBus(),
@@ -132,6 +164,7 @@ async def create(
         model=model,
         max_iterations=max_iterations,
         max_tokens=max_tokens,
+        iteration_policy=iteration_policy,
         tools=enabled_tools,
     )
 

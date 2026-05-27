@@ -5,10 +5,12 @@ description = "GitHub Actions channel for exoclaw"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "exoclaw>=0.30.0",
+    "exoclaw[http]>=0.30.0",
     "exoclaw-conversation>=0.25.0",
     "exoclaw-provider-litellm>=0.9.0",
     "exoclaw-tools-workspace>=0.7.0",
+    "exoclaw-tools-web>=0.2.0",
+    "exoclaw-turn-budget>=0.6.0",
     "httpx>=0.28.0,<1.0.0",
     "loguru>=0.7.3,<1.0.0",
 ]

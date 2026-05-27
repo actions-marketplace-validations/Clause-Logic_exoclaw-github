@@ -56,7 +56,8 @@ jobs:
             github_search,
             github_review,
             github_label,
-            github_reaction
+            github_reaction,
+            web_fetch
 ```
 
 No API keys required — uses [GitHub Models](https://github.com/marketplace/models) (`gpt-4.1-mini`) via the built-in `GITHUB_TOKEN`.
@@ -76,13 +77,14 @@ To use Anthropic or OpenAI instead, uncomment `model:` and add the key as a repo
 |---|---|---|
 | `model` | `github/gpt-4.1-mini` | LLM model. Use `claude-sonnet-4-6` or `gpt-4o` with the relevant API key secret. |
 | `trigger` | `@exoclawbot` | Word that must appear in a comment to trigger the bot. Empty = respond to all. |
-| `tools` | _(none)_ | Comma-separated list of GitHub tools to enable (see below). |
+| `tools` | _(none)_ | Comma-separated list of GitHub and web tools to enable (see below). |
+| `token_budget` | `1500000` | Per-turn token ceiling. The agent gets progressive warnings and a graceful cutoff as it approaches it, keeping a single run's cost bounded. |
 | `respond_to_issues_opened` | `true` | Respond when an issue is opened. |
 | `respond_to_prs_opened` | `false` | Respond when a PR is opened. |
 
 ## Tools
 
-Workspace tools (read files, write files, run shell commands) are always enabled. GitHub tools are opt-in:
+Workspace tools (read files, write files, run shell commands) are always enabled. GitHub and web tools are opt-in:
 
 | Tool | What it does |
 |---|---|
@@ -94,6 +96,8 @@ Workspace tools (read files, write files, run shell commands) are always enabled
 | `github_label` | Add, remove, or list labels |
 | `github_reaction` | React to the triggering comment |
 | `github_issue` | Create, update, or close issues _(higher-stakes — opt in explicitly)_ |
+| `web_fetch` | Fetch a URL and return its content as Markdown (e.g. read linked docs or changelogs) |
+| `web_search` | Search the web — requires a web-search capable model/provider (not the default GitHub Models) |
 
 ## Supported events
 

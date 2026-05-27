@@ -437,6 +437,38 @@ async def test_run_processes_event_and_posts_reply(tmp_path: Path, monkeypatch: 
     assert event.number == 5
 
 
+async def test_create_wires_web_tools_and_budget(tmp_path: Path) -> None:
+    from exoclaw_turn_budget import BudgetWrapper, TurnBudgetPolicy
+
+    from exoclaw_github.app import create
+
+    agent, _channel, tools = await create(
+        model="fake/model",
+        state_dir=tmp_path / "state",
+        repo_dir=tmp_path,
+        tools=["web_fetch", "web_search"],
+    )
+    names = [getattr(t, "name", "") for t in tools]
+    assert "web_fetch" in names
+    assert "web_search" in names
+    # Cost-safety wiring: provider is budget-wrapped and the loop uses the
+    # per-turn budget policy instead of the bare iteration cap.
+    assert isinstance(agent.provider, BudgetWrapper)
+    assert isinstance(agent._iteration_policy, TurnBudgetPolicy)
+
+
+async def test_create_unknown_tool_warns(tmp_path: Path) -> None:
+    from exoclaw_github.app import create
+
+    with pytest.warns(UserWarning, match="Unknown tool"):
+        await create(
+            model="fake/model",
+            state_dir=tmp_path / "state",
+            repo_dir=tmp_path,
+            tools=["not_a_real_tool"],
+        )
+
+
 async def test_run_no_event_posts_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
     monkeypatch.setenv("GITHUB_EVENT_PATH", _write_event(tmp_path, {}))

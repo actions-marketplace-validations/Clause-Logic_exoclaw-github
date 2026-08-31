@@ -7,7 +7,7 @@ inputs:
     description: >
       LLM model to use. Defaults to github/gpt-4.1-mini which uses your
       GITHUB_TOKEN — no extra secrets needed. To use Anthropic or OpenAI,
-      set e.g. claude-sonnet-4-5 or gpt-4o and provide the relevant API key secret.
+      set e.g. claude-sonnet-4-6 or gpt-4o and provide the relevant API key secret.
     required: false
     default: github/gpt-4.1-mini
   trigger:
@@ -28,12 +28,19 @@ inputs:
     default: "3.11"
   tools:
     description: >
-      Comma-separated list of GitHub tools to enable. Workspace tools (read/write/exec)
-      are always on. Available: github_review, github_label, github_pr_diff, github_issue,
+      Comma-separated list of tools to enable. Workspace tools (read/write/exec)
+      are always on. GitHub: github_review, github_label, github_pr_diff, github_issue,
       github_reaction, github_file, github_checks, github_search.
-      Default: none enabled.
+      Web: web_fetch (fetch a URL as Markdown), web_search (needs a web-search
+      capable model/provider). Default: none enabled.
     required: false
     default: ""
+  token_budget:
+    description: >
+      Per-turn token budget. The agent gets progressive warnings and a graceful
+      cutoff as it approaches this ceiling, keeping a single run's cost bounded.
+    required: false
+    default: "1500000"
   package_version:
     description: exoclaw-github version to install (default latest)
     required: false
@@ -87,6 +94,7 @@ runs:
         EXOCLAW_MODEL: ${{ inputs.model }}
         EXOCLAW_TRIGGER: ${{ inputs.trigger }}
         EXOCLAW_TOOLS: ${{ inputs.tools }}
+        EXOCLAW_TOKEN_BUDGET: ${{ inputs.token_budget }}
         GITHUB_TOKEN: ${{ github.token }}
         GITHUB_API_KEY: ${{ github.token }}
 
